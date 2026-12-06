@@ -50,9 +50,7 @@ final class SpeechRecognizer {
         transcript = ""
         errorMessage = nil
 
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try ConversationAudio.activate()
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true

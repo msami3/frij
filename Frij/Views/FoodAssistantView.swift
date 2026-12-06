@@ -148,6 +148,9 @@ private struct ConversationView: View {
 
     private func begin() async {
         assistant.start()
+        // Set the audio route before the greeting, so the first line and every reply
+        // after it go to the same place (headphones if connected).
+        try? ConversationAudio.activate()
         speaker.prepareAcknowledgements()
         recognizer.onUtterance = { text in
             Task { await handle(text) }
@@ -230,7 +233,7 @@ private struct ConversationView: View {
         isClosed = true
         recognizer.cancel()
         speaker.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        ConversationAudio.deactivate()
     }
 }
 
@@ -257,14 +260,13 @@ private struct MessageRow: View {
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                 Spacer(minLength: 48)
             }
-        case let .added(name, date, itemID):
+        case let .added(name, date, isFrozen, itemID):
             HStack(spacing: 12) {
                 Image(systemName: itemID == nil ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
                     .font(.title2)
                     .foregroundStyle(itemID == nil ? Color.secondary : Color.green)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.headline)
+                    ItemName(name: name, isFrozen: isFrozen)
                         .strikethrough(itemID == nil)
                     Text(itemID == nil ? "Removed" : "Expires \(date.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
@@ -279,14 +281,13 @@ private struct MessageRow: View {
             }
             .padding(12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-        case let .edited(name, date):
+        case let .edited(name, date, isFrozen):
             HStack(spacing: 12) {
                 Image(systemName: "pencil.circle.fill")
                     .font(.title2)
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.headline)
+                    ItemName(name: name, isFrozen: isFrozen)
                     Text("Updated · expires \(date.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -295,6 +296,25 @@ private struct MessageRow: View {
             }
             .padding(12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
+/// An item's name on a chat card, with a snowflake when it's frozen.
+private struct ItemName: View {
+    let name: String
+    let isFrozen: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(name)
+                .font(.headline)
+            if isFrozen {
+                Image(systemName: "snowflake")
+                    .font(.caption)
+                    .foregroundStyle(.cyan)
+                    .accessibilityLabel("Frozen")
+            }
         }
     }
 }

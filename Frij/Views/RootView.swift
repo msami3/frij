@@ -45,7 +45,12 @@ private struct SignedInView: View {
                     CreateFridgeView(isOnboarding: true)
                 }
             } else {
-                FridgeListView()
+                TabView {
+                    FridgeListView()
+                        .tabItem { Label("Fridge", systemImage: "refrigerator") }
+                    FoodView()
+                        .tabItem { Label("Food", systemImage: "fork.knife") }
+                }
             }
         }
         .environment(store)

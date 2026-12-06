@@ -5,11 +5,12 @@ iOS app for organizing your fridge: track what you have, see what's expiring, an
 
 - Sign in with Google (Firebase Authentication)
 - After first sign-in, name your first fridge; add more fridges later
-- Add food items with an expiration date, grouped into Expired / Expiring Soon / Fresh
+- Add food items with an expiration date, grouped into Expired / Expiring Soon / Fresh / Frozen; tap the snowflake to freeze or unfreeze an item
 - Data syncs through Cloud Firestore under `users/{uid}/fridges/{fridgeID}/items/{itemID}`, and works offline
 - **Add by Voice**: a conversational assistant that can only add food, rename or redate items, and end the conversation
   - Uses Apple's on-device model (Apple Intelligence) when available, otherwise Gemini through Firebase AI Logic
   - Speech-to-text and the spoken voice run on the device
+- **Food tab**: suggests a dish to cook from what's in all your fridges, starting with food that expires soonest (Gemini first, on-device model as the offline fallback)
 
 Requires Xcode 26+ (for Apple's Foundation Models), iOS 17+. Add by Voice needs a real device to test speech input: the simulator can't run Apple's speech recognizer.
 
@@ -61,8 +62,11 @@ Frij/
   Models/     Fridge, FoodItem (Firestore Codable)
   Services/   AuthService (Google sign-in), FridgeStore, FridgeItemsStore (live Firestore listeners)
     Assistant/  FoodAssistant (conversation, instructions, tools), OnDeviceBrain / CloudBrain (models),
-                SpeechRecognizer, Speaker, CloudVoice (Gemini TTS, currently off), SpokenDateParser
-  Views/      RootView routing, SignIn, CreateFridge, FridgeList, FridgeDetail, FoodItemForm, FoodAssistantView
+                SpeechRecognizer, Speaker, ConversationAudio, CloudVoice (Gemini TTS, currently off), SpokenDateParser
+    Cooking/    RecipeSuggester, CloudRecipeMaker / OnDeviceRecipeMaker (structured recipe output)
+    AIModelChoice, AllItemsStore (items across every fridge)
+  Views/      RootView routing and tabs, SignIn, CreateFridge, FridgeList, FridgeDetail, FoodItemForm,
+              FreezeToggle, FoodAssistantView, FoodView
 Config/       xcconfig files (Secrets.xcconfig is per-developer)
 firestore.rules
 ```

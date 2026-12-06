@@ -61,23 +61,35 @@ struct FridgeDetailView: View {
             }
         } else {
             List {
-                section("Expired", freshness: .expired)
-                section("Expiring Soon", freshness: .expiringSoon)
-                section("Fresh", freshness: .fresh)
+                section("Expired", items: unfrozen.filter { $0.freshness() == .expired })
+                section("Expiring Soon", items: unfrozen.filter { $0.freshness() == .expiringSoon })
+                section("Fresh", items: unfrozen.filter { $0.freshness() == .fresh })
+                // Frozen food keeps far longer, so it gets its own section instead of
+                // being flagged as "expiring soon" next to fresh food.
+                section("Frozen", items: itemsStore.items.filter(\.isFrozen))
             }
+            // Items change through the Firestore listener, not a direct tap, so the
+            // animation has to follow the data: rows then slide between sections
+            // (freezing, editing a date, adding, deleting) instead of jumping.
+            .animation(.smooth, value: itemsStore.items)
         }
     }
 
+    private var unfrozen: [FoodItem] {
+        itemsStore.items.filter { !$0.isFrozen }
+    }
+
     @ViewBuilder
-    private func section(_ title: String, freshness: FoodItem.Freshness) -> some View {
-        let items = itemsStore.items.filter { $0.freshness() == freshness }
+    private func section(_ title: String, items: [FoodItem]) -> some View {
         if !items.isEmpty {
             Section(title) {
                 ForEach(items) { item in
                     Button {
                         itemToEdit = item
                     } label: {
-                        FoodItemRow(item: item)
+                        FoodItemRow(item: item) {
+                            itemsStore.setFrozen(!item.isFrozen, for: item)
+                        }
                     }
                     .tint(.primary)
                     .swipeActions {
@@ -93,6 +105,7 @@ struct FridgeDetailView: View {
 
 private struct FoodItemRow: View {
     let item: FoodItem
+    let toggleFrozen: () -> Void
 
     var body: some View {
         HStack {
@@ -110,6 +123,7 @@ private struct FoodItemRow: View {
                 .padding(.vertical, 4)
                 .background(badgeColor.opacity(0.15), in: Capsule())
                 .foregroundStyle(badgeColor)
+            FreezeToggle(isFrozen: item.isFrozen, toggle: toggleFrozen)
         }
     }
 
@@ -125,7 +139,11 @@ private struct FoodItemRow: View {
     }
 
     private var badgeColor: Color {
-        switch item.freshness() {
+        // Frozen food isn't urgent until its date has actually passed.
+        if item.isFrozen {
+            return item.freshness() == .expired ? .red : .cyan
+        }
+        return switch item.freshness() {
         case .expired: .red
         case .expiringSoon: .orange
         case .fresh: .green

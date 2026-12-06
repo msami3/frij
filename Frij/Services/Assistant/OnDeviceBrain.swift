@@ -61,12 +61,15 @@ private struct AddFoodItemTool: Tool {
 
         @Guide(description: "The expiration date in the user's own words, for example \"the 20th\", \"next Friday\", \"in a week\" or \"October 20\"")
         var expirationDate: String
+
+        @Guide(description: "Optional: true only if the user says the item is frozen or going in the freezer")
+        var frozen: Bool?
     }
 
     let adder: FoodItemAdder
 
     func call(arguments: Arguments) async throws -> String {
-        await adder.add(name: arguments.name, expirationDate: arguments.expirationDate)
+        await adder.add(name: arguments.name, expirationDate: arguments.expirationDate, isFrozen: arguments.frozen ?? false)
     }
 }
 
@@ -85,12 +88,20 @@ private struct UpdateFoodItemTool: Tool {
 
         @Guide(description: "Optional: the new expiration date in the user's own words, for example \"Sunday\"")
         var newExpirationDate: String?
+
+        @Guide(description: "Optional: true if the item is frozen, false if it was thawed or isn't frozen")
+        var frozen: Bool?
     }
 
-    let update: @Sendable (String, String?, String?) async -> String
+    let update: @Sendable (AssistantTools.ItemChange) async -> String
 
     func call(arguments: Arguments) async throws -> String {
-        await update(arguments.currentName, arguments.newName, arguments.newExpirationDate)
+        await update(AssistantTools.ItemChange(
+            currentName: arguments.currentName,
+            newName: arguments.newName,
+            newExpirationDate: arguments.newExpirationDate,
+            isFrozen: arguments.frozen
+        ))
     }
 }
 

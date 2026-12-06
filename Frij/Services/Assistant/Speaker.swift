@@ -107,7 +107,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Plays WAV data. Returns false if it couldn't be played, so the caller can fall back.
     private func play(_ audio: Data) async -> Bool {
         guard let player = try? AVAudioPlayer(data: audio) else { return false }
-        Self.activateAudioSession()
+        try? ConversationAudio.activate()
         player.delegate = self
         self.player = player
         await withCheckedContinuation { continuation in
@@ -133,13 +133,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         currentUtterance = nil
         continuation?.resume()
         continuation = nil
-    }
-
-    /// Plays through the speaker even when the ring/silent switch is on, matching the recognizer's setup.
-    private static func activateAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
-        try? session.setActive(true)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
