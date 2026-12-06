@@ -42,12 +42,13 @@ final class FridgeItemsStore {
 
     /// Returns the new item's document ID, or nil if the name was blank.
     @discardableResult
-    func add(name: String, expirationDate: Date) throws -> String? {
+    func add(name: String, expirationDate: Date, isFrozen: Bool = false) throws -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let item = FoodItem(
             name: trimmed,
-            expirationDate: Calendar.current.startOfDay(for: expirationDate)
+            expirationDate: Calendar.current.startOfDay(for: expirationDate),
+            isFrozen: isFrozen
         )
         return try itemsRef.addDocument(from: item, completion: reportWriteResult).documentID
     }
@@ -57,6 +58,11 @@ final class FridgeItemsStore {
         var updated = item
         updated.expirationDate = Calendar.current.startOfDay(for: item.expirationDate)
         try itemsRef.document(id).setData(from: updated, completion: reportWriteResult)
+    }
+
+    func setFrozen(_ isFrozen: Bool, for item: FoodItem) {
+        guard let id = item.id else { return }
+        itemsRef.document(id).updateData(["frozen": isFrozen], completion: reportWriteResult)
     }
 
     func delete(_ item: FoodItem) {

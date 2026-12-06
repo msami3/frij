@@ -9,6 +9,21 @@ struct FoodItem: Identifiable, Codable, Hashable {
     /// Start of the day the item expires on.
     var expirationDate: Date
     var addedAt: Date = .now
+    /// Stored as optional because items saved before freezing existed have no
+    /// `frozen` field; a non-optional property would make them fail to load.
+    private var frozen: Bool?
+
+    /// Items are fresh (not frozen) unless the user says otherwise.
+    var isFrozen: Bool {
+        get { frozen ?? false }
+        set { frozen = newValue }
+    }
+
+    init(name: String, expirationDate: Date, isFrozen: Bool = false) {
+        self.name = name
+        self.expirationDate = expirationDate
+        frozen = isFrozen
+    }
 
     enum Freshness {
         case expired, expiringSoon, fresh

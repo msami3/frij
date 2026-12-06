@@ -8,6 +8,7 @@ struct FoodItemFormView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var expirationDate: Date
+    @State private var isFrozen: Bool
     @State private var errorMessage: String?
     @FocusState private var isNameFocused: Bool
 
@@ -16,6 +17,7 @@ struct FoodItemFormView: View {
         self.item = item
         _name = State(initialValue: item?.name ?? "")
         _expirationDate = State(initialValue: item?.expirationDate ?? Self.date(addingDays: 7))
+        _isFrozen = State(initialValue: item?.isFrozen ?? false)
     }
 
     private var trimmedName: String {
@@ -26,18 +28,28 @@ struct FoodItemFormView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Food name, e.g. Milk", text: $name)
-                        .focused($isNameFocused)
-                        .submitLabel(.done)
+                    HStack {
+                        TextField("Food name, e.g. Milk", text: $name)
+                            .focused($isNameFocused)
+                            .submitLabel(.done)
+                        FreezeToggle(isFrozen: isFrozen) { isFrozen.toggle() }
+                    }
                 }
 
                 Section {
                     DatePicker("Expires", selection: $expirationDate, displayedComponents: .date)
+                    // Frozen food keeps for months, so offer freezer-length shortcuts.
                     HStack {
-                        quickPick("3 days", days: 3)
-                        quickPick("1 week", days: 7)
-                        quickPick("2 weeks", days: 14)
-                        quickPick("1 month", days: 30)
+                        if isFrozen {
+                            quickPick("1 month", months: 1)
+                            quickPick("3 months", months: 3)
+                            quickPick("6 months", months: 6)
+                        } else {
+                            quickPick("3 days", days: 3)
+                            quickPick("1 week", days: 7)
+                            quickPick("2 weeks", days: 14)
+                            quickPick("1 month", months: 1)
+                        }
                     }
                 } header: {
                     Text("Expiration date")
@@ -65,9 +77,9 @@ struct FoodItemFormView: View {
         }
     }
 
-    private func quickPick(_ title: String, days: Int) -> some View {
+    private func quickPick(_ title: String, days: Int = 0, months: Int = 0) -> some View {
         Button(title) {
-            expirationDate = Self.date(addingDays: days)
+            expirationDate = Self.date(addingDays: days, months: months)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -79,9 +91,10 @@ struct FoodItemFormView: View {
             if var item {
                 item.name = trimmedName
                 item.expirationDate = expirationDate
+                item.isFrozen = isFrozen
                 try itemsStore.update(item)
             } else {
-                try itemsStore.add(name: trimmedName, expirationDate: expirationDate)
+                try itemsStore.add(name: trimmedName, expirationDate: expirationDate, isFrozen: isFrozen)
             }
             dismiss()
         } catch {
@@ -89,8 +102,8 @@ struct FoodItemFormView: View {
         }
     }
 
-    private static func date(addingDays days: Int) -> Date {
+    private static func date(addingDays days: Int, months: Int = 0) -> Date {
         let today = Calendar.current.startOfDay(for: .now)
-        return Calendar.current.date(byAdding: .day, value: days, to: today) ?? today
+        return Calendar.current.date(byAdding: DateComponents(month: months, day: days), to: today) ?? today
     }
 }

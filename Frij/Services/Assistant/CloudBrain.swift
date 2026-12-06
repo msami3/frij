@@ -25,7 +25,9 @@ final class CloudBrain: AssistantBrain {
             parameters: [
                 "name": .string(description: FoodItemAdder.nameDescription),
                 "expirationDate": .string(description: FoodItemAdder.dateDescription),
-            ]
+                "frozen": .boolean(description: FoodItemAdder.frozenDescription),
+            ],
+            optionalParameters: ["frozen"]
         )
         let updateFoodItem = FunctionDeclaration(
             name: AssistantTools.updateToolName,
@@ -34,8 +36,9 @@ final class CloudBrain: AssistantBrain {
                 "currentName": .string(description: AssistantTools.currentNameDescription),
                 "newName": .string(description: AssistantTools.newNameDescription),
                 "newExpirationDate": .string(description: AssistantTools.newDateDescription),
+                "frozen": .boolean(description: AssistantTools.frozenDescription),
             ],
-            optionalParameters: ["newName", "newExpirationDate"]
+            optionalParameters: ["newName", "newExpirationDate", "frozen"]
         )
         // Gemini rejects function declarations with no properties, so `reason` is an optional placeholder.
         let endConversation = FunctionDeclaration(
@@ -70,14 +73,16 @@ final class CloudBrain: AssistantBrain {
                 if call.name == FoodItemAdder.toolName,
                    case let .string(name)? = call.args["name"],
                    case let .string(date)? = call.args["expirationDate"] {
-                    result = await tools.adder.add(name: name, expirationDate: date)
+                    var isFrozen = false
+                    if case let .bool(value)? = call.args["frozen"] { isFrozen = value }
+                    result = await tools.adder.add(name: name, expirationDate: date, isFrozen: isFrozen)
                 } else if call.name == AssistantTools.updateToolName,
                           case let .string(currentName)? = call.args["currentName"] {
-                    var newName: String?
-                    if case let .string(value)? = call.args["newName"] { newName = value }
-                    var newDate: String?
-                    if case let .string(value)? = call.args["newExpirationDate"] { newDate = value }
-                    result = await tools.update(currentName, newName, newDate)
+                    var change = AssistantTools.ItemChange(currentName: currentName)
+                    if case let .string(value)? = call.args["newName"] { change.newName = value }
+                    if case let .string(value)? = call.args["newExpirationDate"] { change.newExpirationDate = value }
+                    if case let .bool(value)? = call.args["frozen"] { change.isFrozen = value }
+                    result = await tools.update(change)
                 } else if call.name == AssistantTools.endConversationName {
                     result = await tools.endConversation()
                     ended = true
