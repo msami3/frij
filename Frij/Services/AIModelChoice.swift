@@ -1,17 +1,16 @@
 import Foundation
 
-/// Decides which language model Frij's AI features use, so the voice assistant and
-/// the Food tab always agree: Apple's on-device model when this device supports
-/// Apple Intelligence, otherwise Gemini through Firebase AI Logic.
+/// Whether Apple's on-device model can be used as a backup. Frij's AI features
+/// use Gemini first; the on-device model only takes over when Gemini fails.
 @MainActor
 enum AIModelChoice {
-    static var usesOnDevice: Bool {
+    static var onDeviceAvailable: Bool {
         guard #available(iOS 26.0, *) else { return false }
         return OnDeviceBrain.isAvailable && !forceCloud
     }
 
-    /// Debug builds only: launch with `-FrijForceCloudAssistant YES` to test the
-    /// Gemini path on a device that has Apple Intelligence.
+    /// Debug builds only: launch with `-FrijForceCloudAssistant YES` to turn the
+    /// on-device backup off and test Gemini on its own.
     private static var forceCloud: Bool {
         #if DEBUG
         UserDefaults.standard.bool(forKey: "FrijForceCloudAssistant")

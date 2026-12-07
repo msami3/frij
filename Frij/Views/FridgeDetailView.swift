@@ -10,6 +10,7 @@ struct FridgeDetailView: View {
     @State private var isAddingItem = false
     @State private var isTalking = false
     @State private var itemToEdit: FoodItem?
+    @State private var searchText = ""
 
     init(fridge: Fridge, itemsRef: CollectionReference) {
         self.fridge = fridge
@@ -24,9 +25,10 @@ struct FridgeDetailView: View {
     var body: some View {
         content
             .navigationTitle(title)
+            .searchable(text: $searchText, prompt: "Search \(title)")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Add Food", systemImage: "plus") { isAddingItem = true }
+                    Button("Add Item", systemImage: "plus") { isAddingItem = true }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Add by Voice", systemImage: "mic") { isTalking = true }
@@ -66,7 +68,14 @@ struct FridgeDetailView: View {
                 section("Fresh", items: unfrozen.filter { $0.freshness() == .fresh })
                 // Frozen food keeps far longer, so it gets its own section instead of
                 // being flagged as "expiring soon" next to fresh food.
-                section("Frozen", items: itemsStore.items.filter(\.isFrozen))
+                section("Frozen", items: visibleItems.filter(\.isFrozen))
+                // Things kept track of that don't expire, like spices or baby formula.
+                section("Other", items: visibleItems.filter(\.isOther))
+            }
+            .overlay {
+                if visibleItems.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                }
             }
             // Items change through the Firestore listener, not a direct tap, so the
             // animation has to follow the data: rows then slide between sections
@@ -75,8 +84,19 @@ struct FridgeDetailView: View {
         }
     }
 
+    /// The items matching the search, or all of them when it's empty. Matches
+    /// anywhere in the name, ignoring case and accents ("yog" finds "Greek yogurt").
+    private var visibleItems: [FoodItem] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return itemsStore.items }
+        return itemsStore.items.filter {
+            $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    /// Fridge food that isn't frozen: the items whose dates matter.
     private var unfrozen: [FoodItem] {
-        itemsStore.items.filter { !$0.isFrozen }
+        visibleItems.filter { !$0.isFrozen && !$0.isOther }
     }
 
     @ViewBuilder
@@ -112,23 +132,30 @@ private struct FoodItemRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
                     .font(.body)
-                Text("Expires \(item.expirationDate.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let expirationDate = item.expirationDate {
+                    Text("Expires \(expirationDate.formatted(date: .abbreviated, time: .omitted))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
-            Text(relativeLabel)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(badgeColor.opacity(0.15), in: Capsule())
-                .foregroundStyle(badgeColor)
-            FreezeToggle(isFrozen: item.isFrozen, toggle: toggleFrozen)
+            // "Other" items have no date and can't be frozen, so they're just a name.
+            if let relativeLabel {
+                Text(relativeLabel)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(badgeColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(badgeColor)
+            }
+            if !item.isOther {
+                FreezeToggle(isFrozen: item.isFrozen, toggle: toggleFrozen)
+            }
         }
     }
 
-    private var relativeLabel: String {
-        let days = item.daysUntilExpiration()
+    private var relativeLabel: String? {
+        guard let days = item.daysUntilExpiration() else { return nil }
         switch days {
         case ..<(-1): return "\(-days) days ago"
         case -1: return "Yesterday"

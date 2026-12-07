@@ -268,7 +268,7 @@ private struct MessageRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ItemName(name: name, isFrozen: isFrozen)
                         .strikethrough(itemID == nil)
-                    Text(itemID == nil ? "Removed" : "Expires \(date.formatted(date: .abbreviated, time: .omitted))")
+                    Text(itemID == nil ? "Removed" : date.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Added to Other")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -288,7 +288,7 @@ private struct MessageRow: View {
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
                     ItemName(name: name, isFrozen: isFrozen)
-                    Text("Updated · expires \(date.formatted(date: .abbreviated, time: .omitted))")
+                    Text(date.map { "Updated · expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Updated")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -29,6 +29,11 @@ final class CloudBrain: AssistantBrain {
             ],
             optionalParameters: ["frozen"]
         )
+        let addOtherItem = FunctionDeclaration(
+            name: AssistantTools.addOtherName,
+            description: AssistantTools.addOtherDescription,
+            parameters: ["name": .string(description: AssistantTools.otherNameDescription)]
+        )
         let updateFoodItem = FunctionDeclaration(
             name: AssistantTools.updateToolName,
             description: AssistantTools.updateToolDescription,
@@ -49,7 +54,7 @@ final class CloudBrain: AssistantBrain {
         )
         let model = FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(
             modelName: Self.modelName,
-            tools: [.functionDeclarations([addFoodItem, updateFoodItem, endConversation])],
+            tools: [.functionDeclarations([addFoodItem, addOtherItem, updateFoodItem, endConversation])],
             systemInstruction: ModelContent(role: "system", parts: instructions),
             // Fail fast instead of the SDK's 180-second default: someone is waiting to hear a reply.
             requestOptions: RequestOptions(timeout: 30)
@@ -75,17 +80,25 @@ final class CloudBrain: AssistantBrain {
                    case let .string(date)? = call.args["expirationDate"] {
                     var isFrozen = false
                     if case let .bool(value)? = call.args["frozen"] { isFrozen = value }
+                    debugLog("tool addFoodItem(name: \(name), expirationDate: \(date), frozen: \(isFrozen))")
                     result = await tools.adder.add(name: name, expirationDate: date, isFrozen: isFrozen)
+                } else if call.name == AssistantTools.addOtherName,
+                          case let .string(name)? = call.args["name"] {
+                    debugLog("tool addOtherItem(name: \(name))")
+                    result = await tools.addOther(name)
                 } else if call.name == AssistantTools.updateToolName,
                           case let .string(currentName)? = call.args["currentName"] {
                     var change = AssistantTools.ItemChange(currentName: currentName)
                     if case let .string(value)? = call.args["newName"] { change.newName = value }
                     if case let .string(value)? = call.args["newExpirationDate"] { change.newExpirationDate = value }
                     if case let .bool(value)? = call.args["frozen"] { change.isFrozen = value }
+                    debugLog("tool updateFoodItem(\(change))")
                     result = await tools.update(change)
                 } else if call.name == AssistantTools.endConversationName {
+                    debugLog("tool endConversation")
                     result = await tools.endConversation()
-                    ended = true
+                    // Only stop if the app actually closed it (it refuses when the user isn't done).
+                    ended = result.hasPrefix("Conversation closed")
                 } else {
                     result = "Unknown tool or missing arguments."
                 }

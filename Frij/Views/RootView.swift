@@ -25,6 +25,8 @@ struct RootView: View {
 
 private struct SignedInView: View {
     @State private var store: FridgeStore
+    /// Every item in every fridge, shared by the fridge overview and the Food tab.
+    @State private var pantry = AllItemsStore()
 
     init(userID: String) {
         _store = State(initialValue: FridgeStore(userID: userID))
@@ -54,8 +56,13 @@ private struct SignedInView: View {
             }
         }
         .environment(store)
+        .environment(pantry)
         .saveErrorAlert($store.writeError)
         .task { store.startListening() }
-        .onDisappear { store.stopListening() }
+        .onChange(of: store.fridges) { pantry.sync(with: store) }
+        .onDisappear {
+            store.stopListening()
+            pantry.stopListening()
+        }
     }
 }

@@ -6,7 +6,8 @@ import FoundationModels
 @available(iOS 26.0, *)
 @MainActor
 final class OnDeviceRecipeMaker: RecipeMaker {
-    func suggest(instructions: String, prompt: String) async throws -> RecipeSuggestion {
+    /// `itemNames` isn't enforced here; `RecipeSuggester` checks the result instead.
+    func suggest(instructions: String, prompt: String, itemNames: [String]) async throws -> RecipeSuggestion {
         // A fresh session per suggestion keeps the small context window clear.
         let session = LanguageModelSession(instructions: instructions)
         let recipe = try await session.respond(to: prompt, generating: GeneratedRecipe.self).content

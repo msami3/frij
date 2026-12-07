@@ -41,6 +41,7 @@ final class OnDeviceBrain: AssistantBrain {
         LanguageModelSession(
             tools: [
                 AddFoodItemTool(adder: tools.adder),
+                AddOtherItemTool(add: tools.addOther),
                 UpdateFoodItemTool(update: tools.update),
                 EndConversationTool(end: tools.endConversation),
             ],
@@ -69,7 +70,29 @@ private struct AddFoodItemTool: Tool {
     let adder: FoodItemAdder
 
     func call(arguments: Arguments) async throws -> String {
-        await adder.add(name: arguments.name, expirationDate: arguments.expirationDate, isFrozen: arguments.frozen ?? false)
+        debugLog("tool addFoodItem(name: \(arguments.name), expirationDate: \(arguments.expirationDate), frozen: \(String(describing: arguments.frozen)))")
+        let result = await adder.add(name: arguments.name, expirationDate: arguments.expirationDate, isFrozen: arguments.frozen ?? false)
+        debugLog("  -> \(result)")
+        return result
+    }
+}
+
+@available(iOS 26.0, *)
+private struct AddOtherItemTool: Tool {
+    let name = AssistantTools.addOtherName
+    let description = AssistantTools.addOtherDescription
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Short name of the item, for example \"Cumin\"")
+        var name: String
+    }
+
+    let add: @Sendable (String) async -> String
+
+    func call(arguments: Arguments) async throws -> String {
+        debugLog("tool addOtherItem(name: \(arguments.name))")
+        return await add(arguments.name)
     }
 }
 
@@ -96,7 +119,8 @@ private struct UpdateFoodItemTool: Tool {
     let update: @Sendable (AssistantTools.ItemChange) async -> String
 
     func call(arguments: Arguments) async throws -> String {
-        await update(AssistantTools.ItemChange(
+        debugLog("tool updateFoodItem(\(arguments.currentName), newName: \(String(describing: arguments.newName)), newDate: \(String(describing: arguments.newExpirationDate)), frozen: \(String(describing: arguments.frozen)))")
+        return await update(AssistantTools.ItemChange(
             currentName: arguments.currentName,
             newName: arguments.newName,
             newExpirationDate: arguments.newExpirationDate,
@@ -119,6 +143,7 @@ private struct EndConversationTool: Tool {
     let end: @Sendable () async -> String
 
     func call(arguments: Arguments) async throws -> String {
-        await end()
+        debugLog("tool endConversation(reason: \(String(describing: arguments.reason)))")
+        return await end()
     }
 }

@@ -2,8 +2,7 @@ import SwiftUI
 
 /// The Food tab: suggests a dish to cook from what's in the user's fridges.
 struct FoodView: View {
-    @Environment(FridgeStore.self) private var fridgeStore
-    @State private var pantry = AllItemsStore()
+    @Environment(AllItemsStore.self) private var pantry
     @State private var suggester = RecipeSuggester()
 
     var body: some View {
@@ -11,9 +10,6 @@ struct FoodView: View {
             content
                 .navigationTitle("Food")
         }
-        .task { pantry.sync(with: fridgeStore) }
-        .onChange(of: fridgeStore.fridges) { pantry.sync(with: fridgeStore) }
-        .onDisappear { pantry.stopListening() }
     }
 
     @ViewBuilder
@@ -183,8 +179,7 @@ private struct RecipeCard: View {
 
     /// Flags ingredients that need using up soon. Nothing for frozen or fresh food.
     private func expiryLabel(for item: FoodItem) -> String? {
-        guard !item.isFrozen else { return nil }
-        let days = item.daysUntilExpiration()
+        guard !item.isFrozen, let days = item.daysUntilExpiration() else { return nil }
         return switch days {
         case ..<0: "Past date"
         case 0: "Today"
