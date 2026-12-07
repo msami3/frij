@@ -9,13 +9,15 @@ final class CloudRecipeMaker: RecipeMaker {
         case emptyReply
     }
 
-    private static let schema = Schema.object(
+    /// `fromFridge` can only hold the user's own item names: Gemini is held to
+    /// the list, so it can't claim they have food they don't.
+    private static func schema(itemNames: [String]) -> Schema { Schema.object(
         properties: [
             "name": .string(description: "Name of the dish"),
             "reason": .string(description: "One friendly sentence saying which of the user's food it uses up"),
             "minutes": .integer(description: "Total time to make it, in minutes", minimum: 5, maximum: 180),
             "fromFridge": .array(
-                items: .string(),
+                items: .enumeration(values: itemNames),
                 description: "Items from the user's food list that the dish uses, with the same names"
             ),
             "extras": .array(
@@ -26,12 +28,12 @@ final class CloudRecipeMaker: RecipeMaker {
             "steps": .array(items: .string(), description: "Short cooking steps in order", minItems: 3, maxItems: 8),
         ],
         propertyOrdering: ["name", "reason", "minutes", "fromFridge", "extras", "steps"]
-    )
+    ) }
 
-    func suggest(instructions: String, prompt: String) async throws -> RecipeSuggestion {
+    func suggest(instructions: String, prompt: String, itemNames: [String]) async throws -> RecipeSuggestion {
         let model = FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(
             modelName: CloudBrain.modelName,
-            generationConfig: GenerationConfig(responseMIMEType: "application/json", responseSchema: Self.schema),
+            generationConfig: GenerationConfig(responseMIMEType: "application/json", responseSchema: Self.schema(itemNames: itemNames)),
             systemInstruction: ModelContent(role: "system", parts: instructions),
             requestOptions: RequestOptions(timeout: 30)
         )

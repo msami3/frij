@@ -10,9 +10,7 @@ struct SignInView: View {
         VStack(spacing: 24) {
             Spacer()
 
-            Image(systemName: "refrigerator.fill")
-                .font(.system(size: 72))
-                .foregroundStyle(.tint)
+            FrijLogo(size: 96)
 
             VStack(spacing: 8) {
                 Text("Frij")

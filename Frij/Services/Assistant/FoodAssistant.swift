@@ -10,12 +10,14 @@ protocol AssistantBrain {
     func prewarm()
 }
 
-/// A conversation whose only abilities are adding food to one fridge and fixing
-/// an item's name or date.
+/// A conversation whose only abilities are adding food (or "Other" items like
+/// spices) to one fridge and fixing an item's name or date.
 ///
-/// Uses Apple's on-device model when this device supports Apple Intelligence,
-/// and Gemini (through Firebase AI Logic) otherwise. Either way the model can't
-/// save anything directly: it calls a tool, and the app does the saving.
+/// Talks to Gemini (through Firebase AI Logic) first. Apple's on-device model is
+/// only a backup for when Gemini can't be reached: in testing it called the wrong
+/// tools (ending the conversation instead of adding an item) or none at all.
+/// Either way the model can't save anything directly: it calls a tool, and the
+/// app does the saving.
 @MainActor
 @Observable
 final class FoodAssistant {
@@ -24,9 +26,10 @@ final class FoodAssistant {
             case user(String)
             case assistant(String)
             /// An item the assistant saved. `itemID` is nil once it has been undone.
-            case added(name: String, expirationDate: Date, isFrozen: Bool, itemID: String?)
+            /// `expirationDate` is nil for "Other" items.
+            case added(name: String, expirationDate: Date?, isFrozen: Bool, itemID: String?)
             /// An existing item the assistant changed (name, date or frozen).
-            case edited(name: String, expirationDate: Date, isFrozen: Bool)
+            case edited(name: String, expirationDate: Date?, isFrozen: Bool)
         }
 
         let id = UUID()
@@ -37,37 +40,42 @@ final class FoodAssistant {
     private(set) var isThinking = false
     /// Set when the model calls the end-conversation tool; the view then closes.
     private(set) var isFinished = false
-    /// True when the conversation stays on this device; false when it goes to Gemini.
-    let isOnDevice: Bool
+    /// True once the conversation has fallen back to the on-device model.
+    private(set) var isOnDevice = false
 
     let fridgeName: String
     private let itemsStore: FridgeItemsStore
     private var brain: AssistantBrain!
+    /// Apple's on-device model, used if Gemini fails. Nil once in use, or if unavailable.
+    private var fallbackBrain: AssistantBrain?
+    /// What the user said most recently, so ending the conversation can be checked against it.
+    private var lastUserText = ""
+    /// Counts saves and edits, so a failed Gemini turn that already changed something isn't retried.
+    private var toolActions = 0
 
     init(fridgeName: String, itemsStore: FridgeItemsStore) {
         self.fridgeName = fridgeName
         self.itemsStore = itemsStore
         greeting = Self.randomGreeting(fridgeName: fridgeName)
 
-        isOnDevice = AIModelChoice.usesOnDevice
-
         let tools = AssistantTools(
             adder: FoodItemAdder(fridgeName: fridgeName) { [weak self] name, date, isFrozen in
                 try await self?.addItem(name: name, expirationDate: date, isFrozen: isFrozen) != nil
+            },
+            addOther: { [weak self] name in
+                await self?.addOtherItem(named: name) ?? "Not added: the conversation has closed."
             },
             update: { [weak self] change in
                 await self?.updateItem(change) ?? "Not changed: the conversation has closed."
             },
             endConversation: { [weak self] in
-                await self?.finish()
-                return "Conversation closed. Don't reply."
+                await self?.endIfUserIsDone() ?? "Conversation closed. Don't reply."
             }
         )
         let instructions = Self.instructions(fridgeName: fridgeName, items: itemsStore.items)
-        if #available(iOS 26.0, *), isOnDevice {
-            brain = OnDeviceBrain(instructions: instructions, tools: tools)
-        } else {
-            brain = CloudBrain(instructions: instructions, tools: tools)
+        brain = CloudBrain(instructions: instructions, tools: tools)
+        if #available(iOS 26.0, *), AIModelChoice.onDeviceAvailable {
+            fallbackBrain = OnDeviceBrain(instructions: instructions, tools: tools)
         }
     }
 
@@ -95,20 +103,64 @@ final class FoodAssistant {
         isThinking = true
         defer { isThinking = false }
 
-        let reply: String
-        do {
-            reply = try await brain.respond(to: text)
-        } catch {
-            reply = "Sorry, something went wrong. Could you say that again?"
-        }
+        lastUserText = text
+        debugLog("user: \(text)")
+        let reply = await respond(to: text)
+        debugLog("assistant: \(reply) [finished: \(isFinished)]")
         // Once the user is done, any text the model adds is a redundant goodbye.
         guard !isFinished else { return nil }
         messages.append(Message(kind: .assistant(reply)))
         return reply
     }
 
-    private func finish() {
+    private func respond(to text: String) async -> String {
+        let actionsBefore = toolActions
+        do {
+            return try await brain.respond(to: text)
+        } catch {
+            debugLog("error: \(error)")
+            // Switch to the on-device model for the rest of the conversation, unless
+            // this turn already saved something (retrying could add it twice).
+            guard let fallbackBrain, toolActions == actionsBefore else {
+                return "Sorry, something went wrong. Could you say that again?"
+            }
+            debugLog("switching to the on-device model")
+            brain = fallbackBrain
+            self.fallbackBrain = nil
+            isOnDevice = true
+            do {
+                return try await brain.respond(to: text)
+            } catch {
+                debugLog("on-device error: \(error)")
+                return "Sorry, something went wrong. Could you say that again?"
+            }
+        }
+    }
+
+    /// Called through the end-conversation tool. Models sometimes call it by mistake
+    /// (e.g. right after being given a date), so it only works when the user's last
+    /// message actually sounds like they're finished.
+    private func endIfUserIsDone() -> String {
+        guard Self.soundsDone(lastUserText) else {
+            debugLog("blocked endConversation: \"\(lastUserText)\" doesn't sound done")
+            return "Not closed: the user didn't say they're done. Keep helping them. If they just gave an expiration date, add the item with \(FoodItemAdder.toolName)."
+        }
         isFinished = true
+        toolActions += 1
+        return "Conversation closed. Don't reply."
+    }
+
+    /// Whether the user is wrapping up: "that's all", "no, I'm good", "nope", "bye"…
+    static func soundsDone(_ text: String) -> Bool {
+        let said = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let phrases = [
+            "that's all", "thats all", "that's it", "thats it", "that's everything", "thats everything",
+            "i'm good", "im good", "i'm done", "im done", "all done", "we're done", "we're good",
+            "nothing else", "no thanks", "no thank you", "all good", "i'm finished", "bye", "goodbye",
+        ]
+        if phrases.contains(where: said.contains) { return true }
+        let firstWord = said.split(whereSeparator: { !$0.isLetter && $0 != "'" }).first.map(String.init)
+        return ["no", "nope", "nah", "done"].contains(firstWord ?? "")
     }
 
     func undo(_ message: Message) {
@@ -121,8 +173,27 @@ final class FoodAssistant {
     /// Called through the tool. Saves the item and shows it in the conversation.
     private func addItem(name: String, expirationDate: Date, isFrozen: Bool) throws -> String? {
         let id = try itemsStore.add(name: name, expirationDate: expirationDate, isFrozen: isFrozen)
+        toolActions += 1
         messages.append(Message(kind: .added(name: name, expirationDate: expirationDate, isFrozen: isFrozen, itemID: id)))
         return id
+    }
+
+    /// Called through the add-other tool. Saves an item with no expiration date.
+    private func addOtherItem(named rawName: String) -> String {
+        let name = FoodItemAdder.displayName(rawName)
+        guard !name.isEmpty else {
+            return "Not added: the name is missing. Ask the user what it is."
+        }
+        do {
+            guard let id = try itemsStore.addOther(name: name) else {
+                return "Not added: the name is missing. Ask the user what it is."
+            }
+            toolActions += 1
+            messages.append(Message(kind: .added(name: name, expirationDate: nil, isFrozen: false, itemID: id)))
+            return "Added \(name) to Other in \(fridgeName), with no expiration date."
+        } catch {
+            return "Not added: something went wrong saving it. Tell the user to try again."
+        }
     }
 
     /// Called through the update tool. Renames, redates and/or freezes one item in
@@ -152,11 +223,16 @@ final class FoodAssistant {
             return "Not changed: there are several items called \"\(currentName)\": \(options). Ask the user which one they mean."
         }
 
+        if item.isOther, redated != nil || change.isFrozen == true {
+            return "Not changed: \(item.name) is in Other, which has no expiration date and can't be frozen. You can only rename it."
+        }
+
         if let renamed { item.name = renamed }
         if let redated { item.expirationDate = redated }
         if let isFrozen = change.isFrozen { item.isFrozen = isFrozen }
         do {
             try itemsStore.update(item)
+            toolActions += 1
         } catch {
             return "Not changed: something went wrong saving it. Tell the user to try again."
         }
@@ -171,7 +247,10 @@ final class FoodAssistant {
         } else {
             messages.append(Message(kind: .edited(name: item.name, expirationDate: item.expirationDate, isFrozen: item.isFrozen)))
         }
-        return "Updated: it's now \(item.name)\(item.isFrozen ? " (frozen)" : ""), expiring \(item.expirationDate.formatted(.dateTime.weekday(.wide).month(.wide).day()))."
+        guard let date = item.expirationDate else {
+            return "Updated: it's now \(item.name), in Other."
+        }
+        return "Updated: it's now \(item.name)\(item.isFrozen ? " (frozen)" : ""), expiring \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))."
     }
 
     private enum ItemMatch {
@@ -211,7 +290,7 @@ final class FoodAssistant {
 
     private static func instructions(fridgeName: String, items: [FoodItem]) -> String {
         """
-        You're the voice helper in Frij, a fridge app. Your only job is to help the user add food to their fridge named "\(fridgeName)" and fix the name or date of items in it. Talk like a friendly, easygoing roommate helping put groceries away: warm, casual and quick.
+        You're the voice helper in Frij, a fridge app. Your only job is to help the user add food (and other things they keep track of, like spices) to their fridge named "\(fridgeName)" and fix the name or date of items in it. Talk like a friendly, easygoing roommate helping put groceries away: warm, casual and quick.
 
         How to sound human:
         - Vary your wording every time. Never reuse the same question or confirmation twice in a row.
@@ -220,6 +299,10 @@ final class FoodAssistant {
         - Only use real words. Never write sounds like "mhm", "hmm" or "uh-huh": the voice reads them out letter by letter.
         - Only bring up what's already in the fridge if the item they're adding might be a duplicate, like "You've already got apples. Is this a new bag?" Never mention other items they didn't ask about.
         - Your replies are read aloud: one or two short sentences, no lists, emoji, markdown or reading out full dates with the year.
+
+        Adding other items:
+        - Some things don't go in the fridge or need a date, like spices, baby formula, canned goods, rice or pasta. If they add one of those, or say it's for "other", call \(AssistantTools.addOtherName) with just the name. Never ask for an expiration date for these.
+        - If you can't tell whether something is fridge food or an other item, ask.
 
         Adding food:
         - For every item you need its name and its expiration date. If they haven't said a date, ask for it casually.
@@ -231,12 +314,13 @@ final class FoodAssistant {
         - When they're done, for example "no", "that's it", "I'm good" or "bye", call \(AssistantTools.endConversationName) and say nothing else.
 
         Fixing items:
+        - Other items can only be renamed: they have no date and can't be frozen.
         - If they want to change an item's name or date, like "actually, make that Desi yogurt" or "the milk's good till Sunday", call \(AssistantTools.updateToolName) with the item's current name and only what's changing. Pass dates in their own words, just like when adding.
         - If they froze or thawed something, call \(AssistantTools.updateToolName) with frozen set to true or false. Freezing makes food last much longer, so offer a freezer date from the guide too.
         - "That" or "it" usually means the item you just talked about.
         - You can't delete items. If they want something removed, tell them to tap Undo on it here, or swipe it away in the fridge.
 
-        If they ask for anything other than adding or fixing food, say in a friendly way that that's all you can help with.
+        If they ask for anything other than adding or fixing items, say in a friendly way that that's all you can help with.
 
         Shelf-life guide (rough, from when it goes in; use your own knowledge for other foods):
         - Fridge: raw chicken, fish or ground meat 1 to 2 days; raw steaks or chops 3 to 5 days; leftovers 3 to 4 days; deli meat 5 days; berries 3 to 5 days; leafy greens 5 days; milk 1 week; soft cheese 1 week; bread 1 week; opened juice 1 week; yogurt 2 weeks; hard cheese 4 weeks; carrots 4 weeks; eggs 4 weeks; apples 5 weeks.
@@ -262,7 +346,7 @@ final class FoodAssistant {
 
     /// "expires in 3 days", "expired yesterday", …: relative so the model never does date math.
     private static func relativeExpiry(_ item: FoodItem) -> String {
-        let days = item.daysUntilExpiration()
+        guard let days = item.daysUntilExpiration() else { return "in Other, no expiration date" }
         return switch days {
         case ..<(-1): "expired \(-days) days ago"
         case -1: "expired yesterday"
@@ -273,9 +357,13 @@ final class FoodAssistant {
     }
 }
 
-/// Everything either model is allowed to do: add a food item, rename or redate
-/// one, or end the conversation.
+/// Everything either model is allowed to do: add a food item or an "Other" item,
+/// rename or redate one, or end the conversation.
 struct AssistantTools: Sendable {
+    static let addOtherName = "addOtherItem"
+    static let addOtherDescription = "Adds one item that doesn't go in the fridge or expire, like a spice, baby formula or canned goods, to the Other section. No expiration date."
+    static let otherNameDescription = "Short name of the item, for example \"Cumin\""
+
     static let updateToolName = "updateFoodItem"
     static let updateToolDescription = "Changes the name, expiration date and/or frozen state of one food item already in the fridge."
     static let currentNameDescription = "The item's current name, for example \"Yogurt\""
@@ -296,6 +384,8 @@ struct AssistantTools: Sendable {
     static let endReasonDescription = "Optional: what the user said to finish, for example \"I'm good\""
 
     let adder: FoodItemAdder
+    /// Adds an "Other" item by name. Returns a short result for the model to read.
+    let addOther: @Sendable (String) async -> String
     /// Returns a short result for the model to read.
     let update: @Sendable (ItemChange) async -> String
     /// Returns a short result for the model to read.
@@ -334,4 +424,11 @@ struct FoodItemAdder: Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
     }
+}
+
+/// Debug builds only: logs the conversation and tool calls to the console.
+func debugLog(_ message: String) {
+    #if DEBUG
+    NSLog("%@", "[Assistant] \(message)")
+    #endif
 }

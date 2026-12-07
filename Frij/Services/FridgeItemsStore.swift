@@ -1,7 +1,8 @@
 import Foundation
 import FirebaseFirestore
 
-/// Live list of the food items in one fridge, soonest expiration first.
+/// Live list of the items in one fridge, soonest expiration first and "Other"
+/// items (no date) last.
 @MainActor
 @Observable
 final class FridgeItemsStore {
@@ -20,8 +21,9 @@ final class FridgeItemsStore {
 
     func startListening() {
         guard listener == nil else { return }
+        // Sorted here rather than with `order(by:)`: Firestore leaves out documents
+        // missing the ordered field, which would hide "Other" items (no date).
         listener = itemsRef
-            .order(by: "expirationDate")
             .addSnapshotListener { [weak self] snapshot, error in
                 Task { @MainActor in
                     guard let self else { return }
@@ -29,7 +31,8 @@ final class FridgeItemsStore {
                         self.lastError = error
                         return
                     }
-                    self.items = snapshot?.documents.compactMap { try? $0.data(as: FoodItem.self) } ?? []
+                    self.items = (snapshot?.documents.compactMap { try? $0.data(as: FoodItem.self) } ?? [])
+                        .sorted(by: FoodItem.expiringFirst)
                     self.hasLoaded = true
                 }
             }
@@ -53,10 +56,18 @@ final class FridgeItemsStore {
         return try itemsRef.addDocument(from: item, completion: reportWriteResult).documentID
     }
 
+    /// Adds an "Other" item (no expiration date). Returns its document ID, or nil if the name was blank.
+    @discardableResult
+    func addOther(name: String) throws -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try itemsRef.addDocument(from: FoodItem(otherNamed: trimmed), completion: reportWriteResult).documentID
+    }
+
     func update(_ item: FoodItem) throws {
         guard let id = item.id else { return }
         var updated = item
-        updated.expirationDate = Calendar.current.startOfDay(for: item.expirationDate)
+        updated.expirationDate = item.expirationDate.map { Calendar.current.startOfDay(for: $0) }
         try itemsRef.document(id).setData(from: updated, completion: reportWriteResult)
     }
 
