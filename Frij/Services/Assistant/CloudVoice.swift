@@ -2,8 +2,7 @@ import Foundation
 import FirebaseAILogic
 
 /// Gemini's text-to-speech through Firebase AI Logic: a far more natural voice than
-/// the ones built into iOS. Used only for cloud (Gemini) conversations, so on-device
-/// conversations stay on the device.
+/// the ones built into iOS.
 ///
 /// The model is a Public Preview: it can change, and Google notes it occasionally
 /// fails, so `Speaker` falls back to the iPhone's own voice on any error.

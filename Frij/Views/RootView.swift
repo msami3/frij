@@ -25,11 +25,21 @@ struct RootView: View {
 
 private struct SignedInView: View {
     @State private var store: FridgeStore
-    /// Every item in every fridge, shared by the fridge overview and the Food tab.
-    @State private var pantry = AllItemsStore()
+    /// Every item in every fridge, shared by the fridge overview, the Food tab and the assistant.
+    @State private var pantry: AllItemsStore
+    /// The Food tab's recipe, shared so the assistant can talk about it and change it.
+    @State private var kitchen: RecipeSuggester
+    /// The assistant's conversation and the selected tab.
+    @State private var hub: AssistantHub
 
     init(userID: String) {
-        _store = State(initialValue: FridgeStore(userID: userID))
+        let store = FridgeStore(userID: userID)
+        let pantry = AllItemsStore()
+        let kitchen = RecipeSuggester()
+        _store = State(initialValue: store)
+        _pantry = State(initialValue: pantry)
+        _kitchen = State(initialValue: kitchen)
+        _hub = State(initialValue: AssistantHub(fridges: store, pantry: pantry, kitchen: kitchen))
     }
 
     var body: some View {
@@ -47,16 +57,23 @@ private struct SignedInView: View {
                     CreateFridgeView(isOnboarding: true)
                 }
             } else {
-                TabView {
+                TabView(selection: $hub.selectedTab) {
                     FridgeListView()
                         .tabItem { Label("Fridge", systemImage: "refrigerator") }
+                        .tag(AppTab.fridge)
                     FoodView()
                         .tabItem { Label("Food", systemImage: "fork.knife") }
+                        .tag(AppTab.food)
+                    AssistantView()
+                        .tabItem { Label("Assistant", systemImage: "bubble.left.and.bubble.right") }
+                        .tag(AppTab.assistant)
                 }
             }
         }
         .environment(store)
         .environment(pantry)
+        .environment(kitchen)
+        .environment(hub)
         .saveErrorAlert($store.writeError)
         .task { store.startListening() }
         .onChange(of: store.fridges) { pantry.sync(with: store) }

@@ -1,7 +1,7 @@
 import Foundation
 import FirebaseAILogic
 
-/// Gemini through Firebase AI Logic, for devices without Apple Intelligence.
+/// Gemini through Firebase AI Logic: the assistant's main model.
 /// No API key lives in the app: requests go through the Firebase project.
 @MainActor
 final class CloudBrain: AssistantBrain {
@@ -26,13 +26,31 @@ final class CloudBrain: AssistantBrain {
                 "name": .string(description: FoodItemAdder.nameDescription),
                 "expirationDate": .string(description: FoodItemAdder.dateDescription),
                 "frozen": .boolean(description: FoodItemAdder.frozenDescription),
+                "fridge": .string(description: AssistantTools.fridgeDescription),
             ],
-            optionalParameters: ["frozen"]
+            optionalParameters: ["frozen", "fridge"]
         )
         let addOtherItem = FunctionDeclaration(
             name: AssistantTools.addOtherName,
             description: AssistantTools.addOtherDescription,
-            parameters: ["name": .string(description: AssistantTools.otherNameDescription)]
+            parameters: [
+                "name": .string(description: AssistantTools.otherNameDescription),
+                "fridge": .string(description: AssistantTools.fridgeDescription),
+            ],
+            optionalParameters: ["fridge"]
+        )
+        let updateRecipe = FunctionDeclaration(
+            name: AssistantTools.updateRecipeName,
+            description: AssistantTools.updateRecipeDescription,
+            parameters: [
+                "name": .string(description: AssistantTools.recipeNameDescription),
+                "minutes": .integer(description: AssistantTools.recipeMinutesDescription),
+                "fromFridge": .array(items: .string(), description: AssistantTools.recipeFromFridgeDescription),
+                "extras": .array(items: .string(), description: AssistantTools.recipeExtrasDescription),
+                "steps": .array(items: .string(), description: AssistantTools.recipeStepsDescription),
+                "reason": .string(description: AssistantTools.recipeReasonDescription),
+            ],
+            optionalParameters: ["minutes", "reason"]
         )
         let updateFoodItem = FunctionDeclaration(
             name: AssistantTools.updateToolName,
@@ -54,7 +72,7 @@ final class CloudBrain: AssistantBrain {
         )
         let model = FirebaseAI.firebaseAI(backend: .googleAI()).generativeModel(
             modelName: Self.modelName,
-            tools: [.functionDeclarations([addFoodItem, addOtherItem, updateFoodItem, endConversation])],
+            tools: [.functionDeclarations([addFoodItem, addOtherItem, updateFoodItem, updateRecipe, endConversation])],
             systemInstruction: ModelContent(role: "system", parts: instructions),
             // Fail fast instead of the SDK's 180-second default: someone is waiting to hear a reply.
             requestOptions: RequestOptions(timeout: 30)
@@ -80,12 +98,28 @@ final class CloudBrain: AssistantBrain {
                    case let .string(date)? = call.args["expirationDate"] {
                     var isFrozen = false
                     if case let .bool(value)? = call.args["frozen"] { isFrozen = value }
-                    debugLog("tool addFoodItem(name: \(name), expirationDate: \(date), frozen: \(isFrozen))")
-                    result = await tools.adder.add(name: name, expirationDate: date, isFrozen: isFrozen)
+                    let fridge = Self.string(call.args["fridge"])
+                    debugLog("tool addFoodItem(name: \(name), expirationDate: \(date), frozen: \(isFrozen), fridge: \(fridge ?? "-"))")
+                    result = await tools.adder.add(name: name, expirationDate: date, isFrozen: isFrozen, fridge: fridge)
                 } else if call.name == AssistantTools.addOtherName,
                           case let .string(name)? = call.args["name"] {
-                    debugLog("tool addOtherItem(name: \(name))")
-                    result = await tools.addOther(name)
+                    let fridge = Self.string(call.args["fridge"])
+                    debugLog("tool addOtherItem(name: \(name), fridge: \(fridge ?? "-"))")
+                    result = await tools.addOther(name, fridge)
+                } else if call.name == AssistantTools.updateRecipeName,
+                          case let .string(name)? = call.args["name"] {
+                    var minutes: Int?
+                    if case let .number(value)? = call.args["minutes"] { minutes = Int(value) }
+                    let change = AssistantTools.RecipeChange(
+                        name: name,
+                        minutes: minutes,
+                        fromFridge: Self.strings(call.args["fromFridge"]),
+                        extras: Self.strings(call.args["extras"]),
+                        steps: Self.strings(call.args["steps"]),
+                        reason: Self.string(call.args["reason"])
+                    )
+                    debugLog("tool updateRecipe(\(change.name), \(change.steps.count) steps)")
+                    result = await tools.updateRecipe(change)
                 } else if call.name == AssistantTools.updateToolName,
                           case let .string(currentName)? = call.args["currentName"] {
                     var change = AssistantTools.ItemChange(currentName: currentName)
@@ -111,5 +145,15 @@ final class CloudBrain: AssistantBrain {
 
         let reply = response.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return reply.isEmpty ? "Sorry, could you say that again?" : reply
+    }
+
+    private static func string(_ value: JSONValue?) -> String? {
+        if case let .string(text)? = value, !text.isEmpty { return text }
+        return nil
+    }
+
+    private static func strings(_ value: JSONValue?) -> [String] {
+        guard case let .array(values)? = value else { return [] }
+        return values.compactMap { if case let .string(text) = $0 { text } else { nil } }
     }
 }

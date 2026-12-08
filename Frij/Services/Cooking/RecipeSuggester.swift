@@ -10,9 +10,8 @@ protocol RecipeMaker {
 /// Suggests dishes to cook from what's in the user's fridges, favouring food that
 /// expires soonest.
 ///
-/// Gemini goes first: in testing, Apple's on-device model listed ingredients that
-/// didn't match its own steps and ignored what expired soonest. The on-device model
-/// is the fallback when Gemini can't be reached (offline, quota, outage).
+/// Gemini only: in testing, Apple's on-device model listed ingredients that didn't
+/// match its own steps and ignored what expired soonest, so there's no fallback to it.
 @MainActor
 @Observable
 final class RecipeSuggester {
@@ -24,21 +23,18 @@ final class RecipeSuggester {
     }
 
     private(set) var state: State = .idle
-    /// Whether the current suggestion came from this device rather than Gemini.
-    private(set) var lastSuggestionWasOnDevice = false
+    /// True when the assistant has changed the recipe since it was suggested.
+    private(set) var wasAdjustedInChat = false
+
+    /// The recipe on the Food tab, if one is showing.
+    var currentRecipe: RecipeSuggestion? {
+        if case .suggestion(let recipe) = state { return recipe }
+        return nil
+    }
 
     private let cloud: RecipeMaker = CloudRecipeMaker()
-    private let onDevice: RecipeMaker?
     /// Dishes already suggested, so "Another idea" doesn't repeat itself.
     private var previousDishes: [String] = []
-
-    init() {
-        if #available(iOS 26.0, *), AIModelChoice.onDeviceAvailable {
-            onDevice = OnDeviceRecipeMaker()
-        } else {
-            onDevice = nil
-        }
-    }
 
     func suggest(from items: [FoodItem]) async {
         guard !items.isEmpty else { return }
@@ -46,22 +42,45 @@ final class RecipeSuggester {
         let prompt = Self.prompt(items: items, avoiding: previousDishes)
         let names = Self.uniqueNames(items.prefix(Self.itemLimit))
         do {
-            var recipe: RecipeSuggestion
-            do {
-                recipe = try await cloud.suggest(instructions: Self.instructions, prompt: prompt, itemNames: names)
-                lastSuggestionWasOnDevice = false
-            } catch {
-                guard let onDevice else { throw error }
-                recipe = try await onDevice.suggest(instructions: Self.instructions, prompt: prompt, itemNames: names)
-                lastSuggestionWasOnDevice = true
-            }
+            var recipe = try await cloud.suggest(instructions: Self.instructions, prompt: prompt, itemNames: names)
             recipe = Self.checked(recipe, against: names)
+            if let problem = Self.impracticality(of: recipe) {
+                throw RecipeProblem(message: problem)
+            }
             previousDishes.append(recipe.name)
+            wasAdjustedInChat = false
             state = .suggestion(recipe)
         } catch {
             state = .failed("Couldn't come up with a dish right now. Check your connection and try again?")
         }
     }
+
+    /// Shows a recipe the assistant changed (or made) in a conversation, after the
+    /// same ingredient checks as a fresh suggestion. Returns what's now shown.
+    @discardableResult
+    func adjust(to recipe: RecipeSuggestion, items: [FoodItem]) -> RecipeSuggestion {
+        let shown = Self.checked(recipe, against: Self.uniqueNames(items.prefix(Self.itemLimit)))
+        if !previousDishes.contains(shown.name) { previousDishes.append(shown.name) }
+        wasAdjustedInChat = true
+        state = .suggestion(shown)
+        return shown
+    }
+
+    /// The longest a recipe on the Food tab may take, overnight marinades and slow
+    /// braises included. Anything longer isn't a practical home recipe.
+    static let maxMinutes = 48 * 60
+
+    /// Why a recipe can't be shown, or nil if it's fine. Only covers what code can
+    /// check for sure; food safety in the steps is left to the model's rules.
+    static func impracticality(of recipe: RecipeSuggestion) -> String? {
+        guard recipe.minutes >= 1 else { return "a recipe needs some cooking or prep time" }
+        guard recipe.minutes <= maxMinutes else {
+            return "\(recipe.minutes) minutes is longer than any practical home recipe (the most allowed is 48 hours)"
+        }
+        return nil
+    }
+
+    struct RecipeProblem: Error { let message: String }
 
     /// Keeps the two ingredient lists honest:
     /// - "From your fridge" may only name the user's items; anything else moves to
@@ -125,6 +144,7 @@ final class RecipeSuggester {
         - The steps must only mention ingredients the dish uses. Never mention food from their list that isn't in the dish.
         - Only if one of the fridge ingredients you chose is marked frozen, make the first step thawing it. Otherwise never mention thawing.
         - Keep the steps short and clear, like a friend explaining it: 3 to 8 steps.
+        - Every recipe must be safe and practical for a home cook: cook meat, poultry, fish and eggs to safe temperatures, never leave perishable food out for hours, use only real food, and give a realistic total time.
         - The reason is one friendly sentence saying which of their food it uses up.
         """
 

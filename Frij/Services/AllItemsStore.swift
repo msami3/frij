@@ -20,6 +20,18 @@ final class AllItemsStore {
         return stores[id]?.items ?? []
     }
 
+    /// Every item with the ID of the fridge it's in, for the assistant, which
+    /// works across fridges.
+    var entries: [(fridgeID: String, item: FoodItem)] {
+        stores.flatMap { id, store in store.items.map { (fridgeID: id, item: $0) } }
+            .sorted { FoodItem.expiringFirst($0.item, $1.item) }
+    }
+
+    /// The live store for one fridge, used to add, edit and delete its items.
+    func itemsStore(forFridgeID id: String) -> FridgeItemsStore? {
+        stores[id]
+    }
+
     /// True once every fridge has reported its items at least once.
     var hasLoaded: Bool {
         stores.values.allSatisfy(\.hasLoaded)

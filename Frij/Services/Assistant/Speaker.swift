@@ -18,12 +18,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// interruption is stale and won't play.
     private var interruptions = 0
 
-    /// Short fillers in the cloud voice, generated once so they play with no delay.
-    private var cachedAcknowledgements: [Data] = []
-    /// The cloud voice can say "mm-hmm" naturally; the iPhone voice spells such sounds out.
-    private static let cloudAcknowledgements = ["Mm-hmm.", "Okay.", "Got it.", "Sure."]
-    private static let systemAcknowledgements = ["Okay.", "Got it.", "Sure.", "Alright.", "One sec."]
-
     /// Text ready to be spoken: with Gemini audio when it was generated, otherwise
     /// it's read by the iPhone voice.
     struct PreparedSpeech {
@@ -45,20 +39,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         synthesizer.delegate = self
     }
 
-    /// Generates the filler clips in the background. Call when the conversation opens.
-    func prepareAcknowledgements() {
-        guard let cloudVoice else { return }
-        Task {
-            for text in Self.cloudAcknowledgements {
-                if let audio = try? await cloudVoice.audio(for: text) {
-                    cachedAcknowledgements.append(audio)
-                }
-            }
-        }
-    }
-
-    /// Generates the audio for `text` without playing it, so callers can overlap
-    /// the wait with something else (like a filler).
+    /// Generates the audio for `text` without playing it.
     func prepare(_ text: String) async -> PreparedSpeech {
         let interruptions = interruptions
         let audio = try? await cloudVoice?.audio(for: text)
@@ -77,13 +58,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Speaks `text` and returns when it's finished (or was stopped).
     func speak(_ text: String) async {
         await play(await prepare(text))
-    }
-
-    /// A quick "mm-hmm" while the reply is on its way, with no network delay.
-    func acknowledge() async {
-        halt()
-        if let audio = cachedAcknowledgements.randomElement(), await play(audio) { return }
-        await speakWithSystemVoice(Self.systemAcknowledgements.randomElement()!)
     }
 
     /// Stops speaking because the user interrupted. Anything still being prepared won't play.

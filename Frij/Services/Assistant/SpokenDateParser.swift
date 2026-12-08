@@ -3,7 +3,7 @@ import Foundation
 /// Turns spoken expiration dates ("the 20th", "next Friday", "in a week",
 /// "October 20", "10/20") into a calendar day.
 ///
-/// The on-device model is unreliable at date math, so it passes along the user's
+/// Language models are unreliable at date math, so the model passes along the user's
 /// words and this does the conversion. Dates without a year (or month) resolve to
 /// the next time they occur, counting today.
 struct SpokenDateParser {
