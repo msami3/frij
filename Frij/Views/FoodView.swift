@@ -3,7 +3,9 @@ import SwiftUI
 /// The Food tab: suggests a dish to cook from what's in the user's fridges.
 struct FoodView: View {
     @Environment(AllItemsStore.self) private var pantry
-    @State private var suggester = RecipeSuggester()
+    /// Shared with the assistant, which can change the recipe shown here.
+    @Environment(RecipeSuggester.self) private var suggester
+    @Environment(AssistantHub.self) private var hub
 
     var body: some View {
         NavigationStack {
@@ -26,10 +28,7 @@ struct FoodView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     suggestion
-                    Label(
-                        suggester.lastSuggestionWasOnDevice ? "Suggested on this iPhone (offline)" : "Suggested by Google Gemini",
-                        systemImage: suggester.lastSuggestionWasOnDevice ? "lock.iphone" : "cloud"
-                    )
+                    Label("Suggested by Google Gemini", systemImage: "cloud")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 }
@@ -63,7 +62,15 @@ struct FoodView: View {
             }
             .padding(.top, 80)
         case .suggestion(let recipe):
-            RecipeCard(recipe: recipe, items: pantry.items)
+            RecipeCard(recipe: recipe, items: pantry.items, wasAdjustedInChat: suggester.wasAdjustedInChat)
+            Button {
+                hub.start(.recipe)
+            } label: {
+                Label("Get help", systemImage: "bubble.left.and.bubble.right.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             suggestButton("Another idea", prominent: false)
         case .failed(let message):
             VStack(spacing: 12) {
@@ -98,6 +105,7 @@ private struct RecipeCard: View {
     let recipe: RecipeSuggestion
     /// The user's food, so fridge ingredients can show how soon they expire.
     let items: [FoodItem]
+    let wasAdjustedInChat: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -106,9 +114,15 @@ private struct RecipeCard: View {
                     .font(.title.bold())
                 Text(recipe.reason)
                     .foregroundStyle(.secondary)
-                Label("\(recipe.minutes) min", systemImage: "clock")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Label("\(recipe.minutes) min", systemImage: "clock")
+                    if wasAdjustedInChat {
+                        Label("Updated in chat", systemImage: "bubble.left.fill")
+                            .foregroundStyle(.tint)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
 
             if !recipe.fromFridge.isEmpty {

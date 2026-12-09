@@ -6,9 +6,9 @@ struct FridgeDetailView: View {
     let fridge: Fridge
 
     @Environment(FridgeStore.self) private var store
+    @Environment(AssistantHub.self) private var hub
     @State private var itemsStore: FridgeItemsStore
     @State private var isAddingItem = false
-    @State private var isTalking = false
     @State private var itemToEdit: FoodItem?
     @State private var searchText = ""
 
@@ -31,14 +31,14 @@ struct FridgeDetailView: View {
                     Button("Add Item", systemImage: "plus") { isAddingItem = true }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Add by Voice", systemImage: "mic") { isTalking = true }
+                    // Opens the Assistant tab, adding to this fridge unless the user says otherwise.
+                    Button("Add by Voice", systemImage: "mic") {
+                        hub.start(.fridge(store.fridges.first(where: { $0.id == fridge.id }) ?? fridge))
+                    }
                 }
             }
             .sheet(isPresented: $isAddingItem) {
                 FoodItemFormView(itemsStore: itemsStore, item: nil)
-            }
-            .sheet(isPresented: $isTalking) {
-                FoodAssistantView(fridgeName: title, itemsStore: itemsStore)
             }
             .sheet(item: $itemToEdit) { item in
                 FoodItemFormView(itemsStore: itemsStore, item: item)

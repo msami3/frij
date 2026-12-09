@@ -1,43 +1,117 @@
 import SwiftUI
 import AVFoundation
 
-/// Hands-free conversation for adding food: listen → model → speak → listen again.
-struct FoodAssistantView: View {
-    let fridgeName: String
-    let itemsStore: FridgeItemsStore
-
-    @Environment(\.dismiss) private var dismiss
+/// The Assistant tab: one place to talk to Frij about the fridge or the recipe.
+/// A conversation lasts until the user says they're done (or taps End), even if
+/// they switch tabs in between.
+struct AssistantView: View {
+    @Environment(AssistantHub.self) private var hub
 
     var body: some View {
         NavigationStack {
-            ConversationView(fridgeName: fridgeName, itemsStore: itemsStore)
-            .navigationTitle("Add by Voice")
+            Group {
+                if let conversation = hub.conversation {
+                    ConversationView(assistant: conversation)
+                        .id(conversation.id)
+                } else {
+                    AssistantStartView()
+                }
+            }
+            .navigationTitle("Assistant")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                if hub.conversation != nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("End") { hub.end() }
+                    }
                 }
             }
         }
     }
 }
 
+/// Shown when there's no conversation: start one by talking or typing.
+private struct AssistantStartView: View {
+    @Environment(AssistantHub.self) private var hub
+    @Environment(RecipeSuggester.self) private var kitchen
+    @State private var typedText = ""
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "bubble.left.and.bubble.right.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(.tint)
+            Text("Talk to Frij")
+                .font(.title2.bold())
+            Text("Add food to your fridges, fix an item, or get help with a recipe.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+
+            if let recipe = kitchen.currentRecipe {
+                Button {
+                    hub.start(.recipe)
+                } label: {
+                    Label("Help with \(recipe.name)", systemImage: "fork.knife")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Spacer()
+
+            Button {
+                hub.start(.general)
+            } label: {
+                Image(systemName: "mic.fill")
+                    .font(.title)
+                    .frame(width: 72, height: 72)
+                    .foregroundStyle(.white)
+                    .background(Color.accentColor, in: Circle())
+            }
+            .accessibilityLabel("Start talking")
+
+            HStack {
+                TextField("Or type here", text: $typedText)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.send)
+                    .onSubmit(sendTyped)
+                Button("Send", systemImage: "arrow.up.circle.fill", action: sendTyped)
+                    .labelStyle(.iconOnly)
+                    .font(.title2)
+                    .disabled(typedText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(.horizontal)
+            .padding(.bottom)
+        }
+    }
+
+    private func sendTyped() {
+        let text = typedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        typedText = ""
+        hub.start(.general, text: text)
+    }
+}
+
 private struct ConversationView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var assistant: FoodAssistant
+    @Environment(AssistantHub.self) private var hub
+    let assistant: FoodAssistant
     @State private var recognizer = SpeechRecognizer()
     @State private var speaker: Speaker
     @State private var isSpeaking = false
-    @State private var isClosed = false
+    /// False while another tab is showing: replies still arrive, but aren't spoken
+    /// and the microphone stays off until the user comes back.
+    @State private var isVisible = false
     @State private var hasMicAccess = true
     @State private var micError: String?
     @State private var typedText = ""
+    /// Keeps the keyboard up between typed messages, like a messaging app.
+    @FocusState private var isTyping: Bool
 
-    init(fridgeName: String, itemsStore: FridgeItemsStore) {
-        let assistant = FoodAssistant(fridgeName: fridgeName, itemsStore: itemsStore)
-        _assistant = State(initialValue: assistant)
-        // Gemini's voice only for Gemini conversations, so on-device ones stay on the device.
-        _speaker = State(initialValue: Speaker(useCloudVoice: CloudVoice.isEnabled && !assistant.isOnDevice))
+    init(assistant: FoodAssistant) {
+        self.assistant = assistant
+        _speaker = State(initialValue: Speaker(useCloudVoice: CloudVoice.isEnabled))
     }
 
     var body: some View {
@@ -46,8 +120,12 @@ private struct ConversationView: View {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(assistant.messages) { message in
-                            MessageRow(message: message) { assistant.undo(message) }
-                                .id(message.id)
+                            MessageRow(
+                                message: message,
+                                undo: { assistant.undo(message) },
+                                showRecipe: { hub.selectedTab = .food }
+                            )
+                            .id(message.id)
                         }
                         if assistant.isThinking {
                             HStack {
@@ -68,10 +146,7 @@ private struct ConversationView: View {
             controls
                 .padding()
 
-            Label(
-                assistant.isOnDevice ? "Processed on this iPhone" : "Processed by Google Gemini",
-                systemImage: assistant.isOnDevice ? "lock.iphone" : "cloud"
-            )
+            Label("Processed by Google Gemini", systemImage: "cloud")
             .font(.caption2)
             .foregroundStyle(.secondary)
             .padding(.bottom, speaker.hasNaturalVoice ? 8 : 4)
@@ -86,8 +161,9 @@ private struct ConversationView: View {
                     .padding(.bottom, 8)
             }
         }
+        .onAppear { isVisible = true }
         .task { await begin() }
-        .onDisappear(perform: close)
+        .onDisappear(perform: pause)
     }
 
     private var controls: some View {
@@ -126,6 +202,7 @@ private struct ConversationView: View {
                 TextField("Or type here", text: $typedText)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
+                    .focused($isTyping)
                     .onSubmit(sendTyped)
                 Button("Send", systemImage: "arrow.up.circle.fill", action: sendTyped)
                     .labelStyle(.iconOnly)
@@ -147,47 +224,44 @@ private struct ConversationView: View {
     // MARK: - Conversation loop
 
     private func begin() async {
-        assistant.start()
-        // Set the audio route before the greeting, so the first line and every reply
-        // after it go to the same place (headphones if connected).
-        try? ConversationAudio.activate()
-        speaker.prepareAcknowledgements()
         recognizer.onUtterance = { text in
             Task { await handle(text) }
         }
         hasMicAccess = await SpeechRecognizer.requestPermissions()
-        await say(assistant.greeting)
-        listen()
+        // Coming back from another tab: carry on where it left off, without
+        // greeting again or switching the microphone on by surprise.
+        guard !assistant.hasStarted else { return }
+
+        assistant.start()
+        // Set the audio route before the greeting, so the first line and every reply
+        // after it go to the same place (headphones if connected).
+        try? ConversationAudio.activate()
+        if let text = hub.takePendingText() {
+            // Started by typing: answer that instead of speaking the greeting, and
+            // keep the keyboard up for the next message.
+            isTyping = true
+            await handle(text, typed: true)
+        } else {
+            await say(assistant.greeting)
+            listen()
+        }
     }
 
-    private func handle(_ text: String) async {
-        // A person says "mm-hmm" instead of going silent while they think. Only fill
-        // the gap when the reply is slow: the model saving an item, or Gemini's
-        // voice generating the audio.
-        let acknowledgement = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, !isClosed else { return }
-            isSpeaking = true
-            await speaker.acknowledge()
-            isSpeaking = false
-        }
-
+    /// `typed` is true when the user typed rather than spoke: the reply is still
+    /// spoken, but the microphone stays off so it doesn't listen while they type.
+    private func handle(_ text: String, typed: Bool = false) async {
+        // No filler like "Got it" while waiting: replies often open with the same
+        // words, so the assistant ended up saying them twice. "Thinking…" shows instead.
         guard let reply = await assistant.send(text) else {
-            // The user said they're done: close and go back to the fridge.
-            acknowledgement.cancel()
-            close()
-            dismiss()
+            // The user said they're done: close the conversation.
+            pause()
+            hub.end()
             return
         }
-        let speech = await speaker.prepare(reply)
-        acknowledgement.cancel()
-        // If it already started, let it finish rather than cutting it off mid-word.
-        await acknowledgement.value
-
-        await say(speech)
-        // Keep the conversation going hands-free. The recognizer stops by itself
-        // if the user doesn't say anything.
-        listen()
+        await say(reply)
+        // Keep a spoken conversation going hands-free. The recognizer stops by
+        // itself if the user doesn't say anything.
+        if !typed { listen() }
     }
 
     private func say(_ text: String) async {
@@ -195,14 +269,14 @@ private struct ConversationView: View {
     }
 
     private func say(_ speech: Speaker.PreparedSpeech) async {
-        guard !isClosed else { return }
+        guard isVisible else { return }
         isSpeaking = true
         await speaker.play(speech)
         isSpeaking = false
     }
 
     private func listen() {
-        guard !isClosed, hasMicAccess, !recognizer.isListening else { return }
+        guard isVisible, hasMicAccess, !recognizer.isListening else { return }
         do {
             micError = nil
             try recognizer.start()
@@ -216,6 +290,7 @@ private struct ConversationView: View {
             recognizer.finish()
         } else {
             speaker.stop()
+            isTyping = false
             listen()
         }
     }
@@ -226,11 +301,15 @@ private struct ConversationView: View {
         typedText = ""
         recognizer.cancel()
         speaker.stop()
-        Task { await handle(text) }
+        // Return ends editing, which would hide the keyboard; bring it back.
+        isTyping = true
+        Task { await handle(text, typed: true) }
     }
 
-    private func close() {
-        isClosed = true
+    /// Stops listening and speaking when the user leaves (another tab, or the
+    /// conversation ended). The conversation itself carries on.
+    private func pause() {
+        isVisible = false
         recognizer.cancel()
         speaker.stop()
         ConversationAudio.deactivate()
@@ -240,6 +319,7 @@ private struct ConversationView: View {
 private struct MessageRow: View {
     let message: FoodAssistant.Message
     let undo: () -> Void
+    let showRecipe: () -> Void
 
     var body: some View {
         switch message.kind {
@@ -260,7 +340,7 @@ private struct MessageRow: View {
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
                 Spacer(minLength: 48)
             }
-        case let .added(name, date, isFrozen, itemID):
+        case let .added(name, date, isFrozen, fridgeName, itemID):
             HStack(spacing: 12) {
                 Image(systemName: itemID == nil ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
                     .font(.title2)
@@ -268,7 +348,7 @@ private struct MessageRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ItemName(name: name, isFrozen: isFrozen)
                         .strikethrough(itemID == nil)
-                    Text(itemID == nil ? "Removed" : date.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Added to Other")
+                    Text(itemID == nil ? "Removed" : detail(date: date, fridgeName: fridgeName))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -296,7 +376,31 @@ private struct MessageRow: View {
             }
             .padding(12)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        case .recipeUpdated(let name):
+            HStack(spacing: 12) {
+                Image(systemName: "fork.knife.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.headline)
+                    Text("Recipe updated")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("View", action: showRecipe)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            .padding(12)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
         }
+    }
+
+    private func detail(date: Date?, fridgeName: String?) -> String {
+        let when = date.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Added to Other"
+        return fridgeName.map { "\(when) · \($0)" } ?? when
     }
 }
 
