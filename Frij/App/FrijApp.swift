@@ -1,6 +1,7 @@
 import SwiftUI
 import FirebaseCore
 import FirebaseAppCheck
+import UserNotifications
 
 @main
 struct FrijApp: App {
@@ -17,6 +18,7 @@ struct FrijApp: App {
             AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
             #endif
             FirebaseApp.configure()
+            UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
             #if DEBUG
             CloudVoice.runSelfTestIfRequested()
             #endif

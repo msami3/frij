@@ -105,7 +105,7 @@ final class FoodAssistant: Identifiable {
             defaultFridge: defaultFridge,
             recipe: recipe
         )
-        brain = CloudBrain(instructions: instructions, tools: tools)
+        brain = CloudBrain(instructions: instructions, tools: tools, itemNames: RecipeSuggester.ownedNames(pantry.items))
     }
 
     private static func greeting(for focus: AssistantHub.Focus, recipe: RecipeSuggestion?) -> String {
@@ -582,7 +582,7 @@ struct AssistantTools: Sendable {
     static let updateRecipeDescription = "Replaces the recipe on the Food tab with a changed or new one. Always pass the complete recipe, every step included."
     static let recipeNameDescription = "Name of the dish, for example \"Chicken Tikka Masala\""
     static let recipeMinutesDescription = "Optional: total time in minutes"
-    static let recipeFromFridgeDescription = "Food from the user's list that the dish uses, with the same names"
+    static let recipeFromFridgeDescription = "Every item from the user's list that one of the steps uses, by its exact name. If they have it, it goes here, not in extras. Never list an item the steps don't use"
     static let recipeExtrasDescription = "Anything else they'd need to buy, not counting salt, pepper, oil or common spices"
     static let recipeStepsDescription = "Every cooking step in order, short and clear"
     static let recipeReasonDescription = "Optional: one friendly sentence about the dish or what changed"
