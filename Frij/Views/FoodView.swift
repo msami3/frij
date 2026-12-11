@@ -32,6 +32,9 @@ struct FoodView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 }
+                // Stay full width in every state. When the narrower "Thinking…"
+                // view shrank the content, the large "Food" title got clipped.
+                .frame(maxWidth: .infinity)
                 .padding()
                 .animation(.smooth, value: suggester.state)
             }

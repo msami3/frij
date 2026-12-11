@@ -40,7 +40,7 @@ final class RecipeSuggester {
         guard !items.isEmpty else { return }
         state = .thinking
         let prompt = Self.prompt(items: items, avoiding: previousDishes)
-        let names = Self.uniqueNames(items.prefix(Self.itemLimit))
+        let names = Self.ownedNames(items)
         do {
             var recipe = try await cloud.suggest(instructions: Self.instructions, prompt: prompt, itemNames: names)
             recipe = Self.checked(recipe, against: names)
@@ -59,7 +59,7 @@ final class RecipeSuggester {
     /// same ingredient checks as a fresh suggestion. Returns what's now shown.
     @discardableResult
     func adjust(to recipe: RecipeSuggestion, items: [FoodItem]) -> RecipeSuggestion {
-        let shown = Self.checked(recipe, against: Self.uniqueNames(items.prefix(Self.itemLimit)))
+        let shown = Self.checked(recipe, against: Self.ownedNames(items))
         if !previousDishes.contains(shown.name) { previousDishes.append(shown.name) }
         wasAdjustedInChat = true
         state = .suggestion(shown)
@@ -102,7 +102,9 @@ final class RecipeSuggester {
         }
 
         for name in recipe.fromFridge {
-            if let mine = owned[name.lowercased()] { addOwned(mine) } else { addExtra(name) }
+            // The assistant sees frozen items as "Chicken breast (frozen)" and may
+            // copy the label, so fall back to the name without its notes.
+            if let mine = owned[name.lowercased()] ?? owned[coreIngredient(name)] { addOwned(mine) } else { addExtra(name) }
         }
         for extra in recipe.extras {
             if let mine = owned[coreIngredient(extra)] { addOwned(mine) } else { addExtra(extra) }
@@ -124,6 +126,12 @@ final class RecipeSuggester {
     }
 
     /// Item names without repeats (two cartons of milk are one ingredient).
+    /// The item names a recipe may list as "From your fridge": soonest-expiring
+    /// first, capped, without repeats. Gemini is restricted to exactly these names.
+    static func ownedNames(_ items: [FoodItem]) -> [String] {
+        uniqueNames(items.prefix(itemLimit))
+    }
+
     private static func uniqueNames(_ items: ArraySlice<FoodItem>) -> [String] {
         var seen = Set<String>()
         return items.map(\.name).filter { seen.insert($0.lowercased()).inserted }
@@ -136,12 +144,12 @@ final class RecipeSuggester {
         - Suggest a real, well-known dish that people actually cook, the kind found in cookbooks or on restaurant menus, called by its usual name. Never invent a dish or a mash-up name.
         - First look for the classic dish their food naturally points to. For example, eggs, cheese and spinach point to an omelette or frittata. Pick the one that uses the most of their food in the way it's normally used.
         - Prefer the food that expires soonest, so nothing goes to waste.
-        - Whenever the dish uses something they have, use theirs: put it in fromFridge, never in extras. For example, if they have fresh tomatoes, don't tell them to buy canned ones; if they have bread, don't add rolls.
+        - Whenever the dish uses something they have, use theirs: put it in the step's fromFridge, never in toBuy. For example, if they have fresh tomatoes, don't tell them to buy canned ones; if they have bread, don't add rolls.
         - Use every item of theirs that the dish traditionally includes, including what it's normally served with: like parmesan and eggs in a carbonara, or tortillas to serve with fajitas.
         - Build the dish mostly from their food. Keep extra ingredients to a few common things they might need to buy.
-        - Assume they have salt, pepper, cooking oil, water and common dried spices. Don't list those as extras.
-        - fromFridge may only contain names from their list that the dish actually uses. Anything else the dish needs, like butter or tomatoes they don't have, goes in extras.
-        - The steps must only mention ingredients the dish uses. Never mention food from their list that isn't in the dish.
+        - Assume they have salt, pepper, cooking oil, water and common dried spices. Don't list those in toBuy.
+        - For each step, list every ingredient that step uses: their food in fromFridge, by its name on their list, and anything else, like butter or soy sauce they don't have, in toBuy. Only list what that step's text uses.
+        - Only use food from their list if it belongs in the dish. Never add an item just because it expires soon, and never mention food that isn't in the dish.
         - Only if one of the fridge ingredients you chose is marked frozen, make the first step thawing it. Otherwise never mention thawing.
         - Keep the steps short and clear, like a friend explaining it: 3 to 8 steps.
         - Every recipe must be safe and practical for a home cook: cook meat, poultry, fish and eggs to safe temperatures, never leave perishable food out for hours, use only real food, and give a realistic total time.

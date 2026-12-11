@@ -17,7 +17,10 @@ final class CloudBrain: AssistantBrain {
     private let tools: AssistantTools
     private let chat: Chat
 
-    init(instructions: String, tools: AssistantTools) {
+    /// `itemNames` are the user's items. A recipe's fromFridge may only use these
+    /// exact names: otherwise Gemini writes "Chicken" for their "Chicken breast"
+    /// and the app, which can't safely guess, sends it to the shopping list.
+    init(instructions: String, tools: AssistantTools, itemNames: [String]) {
         self.tools = tools
         let addFoodItem = FunctionDeclaration(
             name: FoodItemAdder.toolName,
@@ -45,7 +48,10 @@ final class CloudBrain: AssistantBrain {
             parameters: [
                 "name": .string(description: AssistantTools.recipeNameDescription),
                 "minutes": .integer(description: AssistantTools.recipeMinutesDescription),
-                "fromFridge": .array(items: .string(), description: AssistantTools.recipeFromFridgeDescription),
+                "fromFridge": .array(
+                    items: itemNames.isEmpty ? .string() : .enumeration(values: itemNames),
+                    description: AssistantTools.recipeFromFridgeDescription
+                ),
                 "extras": .array(items: .string(), description: AssistantTools.recipeExtrasDescription),
                 "steps": .array(items: .string(), description: AssistantTools.recipeStepsDescription),
                 "reason": .string(description: AssistantTools.recipeReasonDescription),
@@ -118,7 +124,7 @@ final class CloudBrain: AssistantBrain {
                         steps: Self.strings(call.args["steps"]),
                         reason: Self.string(call.args["reason"])
                     )
-                    debugLog("tool updateRecipe(\(change.name), \(change.steps.count) steps)")
+                    debugLog("tool updateRecipe(\(change.name), fromFridge: \(change.fromFridge), extras: \(change.extras), \(change.steps.count) steps)")
                     result = await tools.updateRecipe(change)
                 } else if call.name == AssistantTools.updateToolName,
                           case let .string(currentName)? = call.args["currentName"] {

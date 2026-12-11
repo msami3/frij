@@ -35,6 +35,7 @@ private struct AssistantStartView: View {
     @Environment(AssistantHub.self) private var hub
     @Environment(RecipeSuggester.self) private var kitchen
     @State private var typedText = ""
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         VStack(spacing: 20) {
@@ -75,6 +76,7 @@ private struct AssistantStartView: View {
                 TextField("Or type here", text: $typedText)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
+                    .focused($isTyping)
                     .onSubmit(sendTyped)
                 Button("Send", systemImage: "arrow.up.circle.fill", action: sendTyped)
                     .labelStyle(.iconOnly)
@@ -84,6 +86,9 @@ private struct AssistantStartView: View {
             .padding(.horizontal)
             .padding(.bottom)
         }
+        // Tap anywhere outside the text field to put the keyboard away.
+        .contentShape(Rectangle())
+        .onTapGesture { isTyping = false }
     }
 
     private func sendTyped() {
@@ -137,6 +142,10 @@ private struct ConversationView: View {
                     }
                     .padding()
                 }
+                // Like a messaging app: drag the chat down, or tap it, to put the
+                // keyboard away. Buttons in the messages still get their taps.
+                .scrollDismissesKeyboard(.interactively)
+                .onTapGesture { isTyping = false }
                 .onChange(of: assistant.messages.count) {
                     withAnimation { proxy.scrollTo(assistant.messages.last?.id, anchor: .bottom) }
                 }
